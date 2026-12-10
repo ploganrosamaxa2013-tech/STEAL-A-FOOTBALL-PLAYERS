@@ -1,0 +1,432 @@
+<?xml version="1.0" encoding="utf-8"?>
+<roblox version="4"><Item class="Workspace" referent="RBX7"><Properties><string name="Name">Workspace</string></Properties><Item class="Part" referent="RBX1"><Properties><string name="Name">Baseplate</string><Vector3 name="Size"><X>600</X><Y>1</Y><Z>600</Z></Vector3><Vector3 name="Position"><X>0</X><Y>-0.5</Y><Z>0</Z></Vector3><Color3 name="Color"><R>0.18</R><G>0.22</G><B>0.28</B></Color3><bool name="Anchored">true</bool></Properties></Item></Item><Item class="ServerScriptService" referent="RBX4"><Properties><string name="Name">ServerScriptService</string></Properties><Item class="Script" referent="RBX2"><Properties><string name="Name">StealEggServer</string><ProtectedString name="Source"><![CDATA[
+-- STEAL AN EGG - Server gameplay
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+
+local remotes = ReplicatedStorage:FindFirstChild("StealEggRemotes") or Instance.new("Folder")
+remotes.Name = "StealEggRemotes"
+remotes.Parent = ReplicatedStorage
+local notify = remotes:FindFirstChild("Notify") or Instance.new("RemoteEvent")
+notify.Name = "Notify"; notify.Parent = remotes
+
+local CONFIG = {
+    BaseCount = 8, StandsPerBase = 5,
+    CarrySpeed = 13, NormalSpeed = 16,
+    ShieldSeconds = 15, ShieldCooldown = 45,
+    IncomeTick = 1
+}
+local TIERS = {
+    {Name="Common", Color=Color3.fromRGB(190,190,190), Material=Enum.Material.SmoothPlastic, Income=2, Weight=45},
+    {Name="Rare", Color=Color3.fromRGB(60,150,255), Material=Enum.Material.Neon, Income=5, Weight=28},
+    {Name="Epic", Color=Color3.fromRGB(180,70,255), Material=Enum.Material.Neon, Income=12, Weight=16},
+    {Name="Mythic", Color=Color3.fromRGB(255,80,120), Material=Enum.Material.Neon, Income=25, Weight=8},
+    {Name="Legendary", Color=Color3.fromRGB(255,190,35), Material=Enum.Material.Neon, Income=60, Weight=3}
+}
+local basesFolder = Workspace:FindFirstChild("PlayerBases") or Instance.new("Folder")
+basesFolder.Name = "PlayerBases"; basesFolder.Parent = Workspace
+local bases, playerBase, carried = {}, {}, {}
+
+local function message(player, text, color)
+    if player and player.Parent then notify:FireClient(player, text, color or "white") end
+end
+local function chooseTier()
+    local total = 0
+    for _,t in ipairs(TIERS) do total += t.Weight end
+    local n = math.random(1,total)
+    for _,t in ipairs(TIERS) do n -= t.Weight; if n <= 0 then return t end end
+    return TIERS[1]
+end
+local function part(parent, name, size, cf, color, material)
+    local p = Instance.new("Part")
+    p.Name=name; p.Size=size; p.CFrame=cf; p.Anchored=true
+    p.Color=color; p.Material=material or Enum.Material.SmoothPlastic
+    p.TopSurface=Enum.SurfaceType.Smooth; p.BottomSurface=Enum.SurfaceType.Smooth
+    p.Parent=parent
+    return p
+end
+local function makeEgg(base, stand, tier)
+    local egg = Instance.new("Part")
+    egg.Name="Egg_"..tier.Name; egg.Shape=Enum.PartType.Ball
+    egg.Size=Vector3.new(2,2.5,2); egg.Color=tier.Color; egg.Material=tier.Material
+    egg.Anchored=true; egg.CanCollide=false
+    egg.CFrame=stand.CFrame * CFrame.new(0,2.1,0)
+    egg.Parent=base.Model
+    local tag=Instance.new("BillboardGui"); tag.Name="EggInfo"; tag.Size=UDim2.fromOffset(150,45)
+    tag.StudsOffset=Vector3.new(0,2,0); tag.AlwaysOnTop=true; tag.Parent=egg
+    local label=Instance.new("TextLabel"); label.Size=UDim2.fromScale(1,1)
+    label.BackgroundTransparency=1; label.Text=tier.Name.."  +"..tier.Income.."/s"
+    label.TextColor3=Color3.new(1,1,1); label.TextStrokeTransparency=0.25
+    label.TextScaled=true; label.Font=Enum.Font.GothamBold; label.Parent=tag
+    local prompt=Instance.new("ProximityPrompt"); prompt.ActionText="Take Egg"
+    prompt.ObjectText=tier.Name; prompt.HoldDuration=0.5; prompt.MaxActivationDistance=10
+    prompt.RequiresLineOfSight=false; prompt.Parent=egg
+    egg:SetAttribute("Tier",tier.Name); egg:SetAttribute("Income",tier.Income)
+    egg:SetAttribute("OwnerUserId",base.Owner and base.Owner.UserId or 0)
+    prompt.Triggered:Connect(function(player)
+        if carried[player] then message(player,"First return your carried egg."); return end
+        if not base.Owner or player == base.Owner then message(player,"You cannot steal from your own base."); return end
+        if base.ShieldUntil > os.clock() then message(player,"This base is protected by a shield!","red"); message(base.Owner,"Your shield blocked a theft!","green"); return end
+        local owner=base.Owner
+        if not egg.Parent then return end
+        local tierName=egg:GetAttribute("Tier"); local income=egg:GetAttribute("Income")
+        carried[player]={Tier=tierName,Income=income,SourceBase=base,SourceStand=stand,SourceEgg=egg}
+        egg:Destroy()
+        local char=player.Character
+        if char then
+            local root=char:FindFirstChild("HumanoidRootPart")
+            local hum=char:FindFirstChildOfClass("Humanoid")
+            if root then
+                local visual=Instance.new("Part"); visual.Name="CarriedEgg"; visual.Shape=Enum.PartType.Ball
+                visual.Size=Vector3.new(1.4,1.8,1.4); visual.Color=TIERS[1].Color
+                for _,t in ipairs(TIERS) do if t.Name==tierName then visual.Color=t.Color end end
+                visual.Material=Enum.Material.Neon; visual.CanCollide=false; visual.Massless=true
+                visual.CFrame=root.CFrame*CFrame.new(0,2.5,0); visual.Parent=char
+                local weld=Instance.new("WeldConstraint"); weld.Part0=root; weld.Part1=visual; weld.Parent=visual
+                carried[player].Visual=visual
+            end
+            if hum then hum.WalkSpeed=CONFIG.CarrySpeed end
+        end
+        local stats=player:FindFirstChild("leaderstats")
+        if stats then stats.Stolen.Value += 1 end
+        message(player,"You stole a "..tierName.." egg! Bring it to an empty stand.","gold")
+        message(owner,player.Name.." is stealing your "..tierName.." egg!","red")
+    end)
+end
+local function createBase(index)
+    local model=Instance.new("Model"); model.Name="Base"..index; model.Parent=basesFolder
+    local x=((index-1)%4)*62; local z=math.floor((index-1)/4)*72
+    local origin=CFrame.new(x,0,z)
+    local floor=part(model,"BaseFloor",Vector3.new(50,1,58),origin*CFrame.new(0,0,0),Color3.fromRGB(55,65,78))
+    local sign=part(model,"OwnerSign",Vector3.new(12,5,1),origin*CFrame.new(0,5,-27),Color3.fromRGB(35,40,55))
+    local sg=Instance.new("SurfaceGui"); sg.Face=Enum.NormalId.Front; sg.Parent=sign
+    local tx=Instance.new("TextLabel"); tx.Size=UDim2.fromScale(1,1); tx.BackgroundTransparency=1
+    tx.Text="UNCLAIMED BASE"; tx.TextColor3=Color3.new(1,1,1); tx.TextScaled=true
+    tx.Font=Enum.Font.GothamBold; tx.Parent=sg
+    local stands={}
+    for i=1,CONFIG.StandsPerBase do
+        local sx=((i-1)%3-1)*13; local sz=(math.floor((i-1)/3))*13-4
+        local s=part(model,"EggStand"..i,Vector3.new(8,1,8),origin*CFrame.new(sx,1,sz),Color3.fromRGB(105,115,130))
+        s:SetAttribute("Occupied",false)
+        local pr=Instance.new("ProximityPrompt"); pr.ActionText="Deposit Egg"
+        pr.ObjectText="Empty Egg Stand"; pr.HoldDuration=0.4; pr.MaxActivationDistance=10
+        pr.RequiresLineOfSight=false; pr.Parent=s
+        stands[i]={Part=s,Prompt=pr,Egg=nil}
+    end
+    local shieldPad=part(model,"ShieldPad",Vector3.new(7,1,7),origin*CFrame.new(-17,1,20),Color3.fromRGB(30,180,255),Enum.Material.Neon)
+    local sp=Instance.new("ProximityPrompt"); sp.ActionText="Activate Shield"; sp.ObjectText="Base Defense (15s)"
+    sp.HoldDuration=0.4; sp.MaxActivationDistance=10; sp.Parent=shieldPad
+    local base={Model=model,Owner=nil,Stands=stands,Sign=tx,ShieldUntil=0,ShieldReady=0,ShieldPad=shieldPad}
+    bases[index]=base
+    sp.Triggered:Connect(function(player)
+        if base.Owner~=player then message(player,"This is not your base."); return end
+        if os.clock()<base.ShieldReady then message(player,"Shield is recharging."); return end
+        base.ShieldUntil=os.clock()+CONFIG.ShieldSeconds
+        base.ShieldReady=os.clock()+CONFIG.ShieldCooldown
+        shieldPad.Color=Color3.fromRGB(50,255,120)
+        message(player,"Base shield active for 15 seconds!","green")
+        task.delay(CONFIG.ShieldSeconds,function()
+            if shieldPad.Parent then shieldPad.Color=Color3.fromRGB(30,180,255) end
+        end)
+    end)
+    for _,st in ipairs(stands) do
+        st.Prompt.Triggered:Connect(function(player)
+            if base.Owner~=player then message(player,"Only the base owner can use this stand."); return end
+            local data=carried[player]
+            if not data then message(player,"Steal an egg first."); return end
+            if st.Egg and st.Egg.Parent then message(player,"This stand is occupied."); return end
+            if data.Visual then data.Visual:Destroy() end
+            carried[player]=nil
+            local char=player.Character; local hum=char and char:FindFirstChildOfClass("Humanoid")
+            if hum then hum.WalkSpeed=CONFIG.NormalSpeed end
+            local tier
+            for _,t in ipairs(TIERS) do if t.Name==data.Tier then tier=t end end
+            st.Egg=makeEgg(base,st,tier)
+            st.Part:SetAttribute("Occupied",true); st.Prompt.Enabled=false
+            st.Prompt.ActionText="Occupied"
+            local stats=player:FindFirstChild("leaderstats")
+            if stats then stats.Saved.Value += 1 end
+            message(player,data.Tier.." egg secured! +"..data.Income.." coins/sec.","green")
+        end)
+    end
+    return base
+end
+for i=1,CONFIG.BaseCount do createBase(i) end
+
+-- WORLD ZONES: eggs travel along conveyor belts and can be stolen by any player.
+local TweenService = game:GetService("TweenService")
+local zoneFolder = Workspace:FindFirstChild("EggZones") or Instance.new("Folder")
+zoneFolder.Name = "EggZones"
+zoneFolder.Parent = Workspace
+
+local ZONES = {
+    {Name="GREEN ZONE", X=-180, Z=-105, Tiers={"Common","Rare"}, Color=Color3.fromRGB(70,180,90), Delay=6},
+    {Name="DESERT ZONE", X=-60, Z=-105, Tiers={"Rare","Epic"}, Color=Color3.fromRGB(220,170,80), Delay=8},
+    {Name="LAVA ZONE", X=60, Z=-105, Tiers={"Epic","Mythic"}, Color=Color3.fromRGB(235,85,55), Delay=10},
+    {Name="CRYSTAL ZONE", X=180, Z=-105, Tiers={"Mythic","Legendary"}, Color=Color3.fromRGB(150,90,230), Delay=13}
+}
+local tierByName = {}
+for _, tier in ipairs(TIERS) do tierByName[tier.Name] = tier end
+
+local function spawnZoneEgg(zone, belt)
+    local available = {}
+    for _, name in ipairs(zone.Tiers) do
+        if tierByName[name] then table.insert(available, tierByName[name]) end
+    end
+    local tier = available[math.random(1, #available)]
+    local egg = Instance.new("Part")
+    egg.Name = "TravelingEgg_" .. tier.Name
+    egg.Shape = Enum.PartType.Ball
+    egg.Size = Vector3.new(2, 2.5, 2)
+    egg.Color = tier.Color
+    egg.Material = tier.Material
+    egg.Anchored = true
+    egg.CanCollide = false
+    egg.CFrame = belt.CFrame * CFrame.new(-25, 2.2, 0)
+    egg.Parent = zoneFolder
+    egg:SetAttribute("Tier", tier.Name)
+    egg:SetAttribute("Income", tier.Income)
+
+    local tag = Instance.new("BillboardGui")
+    tag.Name = "EggInfo"
+    tag.Size = UDim2.fromOffset(150, 48)
+    tag.StudsOffset = Vector3.new(0, 2, 0)
+    tag.AlwaysOnTop = true
+    tag.Parent = egg
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.fromScale(1, 1)
+    label.BackgroundTransparency = 1
+    label.Text = tier.Name .. "  +" .. tier.Income .. "/s"
+    label.TextColor3 = Color3.new(1, 1, 1)
+    label.TextStrokeTransparency = 0.2
+    label.TextScaled = true
+    label.Font = Enum.Font.GothamBold
+    label.Parent = tag
+
+    local prompt = Instance.new("ProximityPrompt")
+    prompt.ActionText = "Steal Egg"
+    prompt.ObjectText = zone.Name .. " • " .. tier.Name
+    prompt.HoldDuration = 0.5
+    prompt.MaxActivationDistance = 11
+    prompt.RequiresLineOfSight = false
+    prompt.Parent = egg
+    prompt.Triggered:Connect(function(player)
+        if carried[player] then
+            message(player, "First deposit your carried egg.")
+            return
+        end
+        if not playerBase[player] then
+            message(player, "You need a base before collecting eggs.", "red")
+            return
+        end
+        if not egg.Parent then return end
+
+        carried[player] = {
+            Tier = tier.Name,
+            Income = tier.Income,
+            SourceBase = nil,
+            SourceStand = nil,
+            SourceEgg = egg
+        }
+        egg:Destroy()
+
+        local character = player.Character
+        if character then
+            local rootPart = character:FindFirstChild("HumanoidRootPart")
+            local humanoid = character:FindFirstChildOfClass("Humanoid")
+            if rootPart then
+                local visual = Instance.new("Part")
+                visual.Name = "CarriedEgg"
+                visual.Shape = Enum.PartType.Ball
+                visual.Size = Vector3.new(1.4, 1.8, 1.4)
+                visual.Color = tier.Color
+                visual.Material = Enum.Material.Neon
+                visual.CanCollide = false
+                visual.Massless = true
+                visual.CFrame = rootPart.CFrame * CFrame.new(0, 2.5, 0)
+                visual.Parent = character
+                local weld = Instance.new("WeldConstraint")
+                weld.Part0 = rootPart
+                weld.Part1 = visual
+                weld.Parent = visual
+                carried[player].Visual = visual
+            end
+            if humanoid then humanoid.WalkSpeed = CONFIG.CarrySpeed end
+        end
+        local stats = player:FindFirstChild("leaderstats")
+        if stats then stats.Stolen.Value += 1 end
+        message(player, "You collected a " .. tier.Name .. " egg! Take it to your base.", "gold")
+    end)
+
+    local travel = TweenService:Create(
+        egg,
+        TweenInfo.new(14, Enum.EasingStyle.Linear),
+        {CFrame = belt.CFrame * CFrame.new(25, 2.2, 0)}
+    )
+    travel:Play()
+    travel.Completed:Connect(function()
+        if egg and egg.Parent then egg:Destroy() end
+    end)
+end
+
+for _, zone in ipairs(ZONES) do
+    local model = Instance.new("Model")
+    model.Name = zone.Name:gsub(" ", "")
+    model.Parent = zoneFolder
+    local center = CFrame.new(zone.X, 0, zone.Z)
+    local platform = part(model, "ZonePlatform", Vector3.new(62, 1, 25), center, zone.Color)
+    local belt = part(model, "EggConveyor", Vector3.new(54, 0.6, 13), center * CFrame.new(0, 0.8, 0), Color3.fromRGB(35, 40, 50), Enum.Material.Metal)
+    belt.Material = Enum.Material.Metal
+
+    local sign = part(model, "ZoneSign", Vector3.new(18, 5, 1), center * CFrame.new(0, 5, -14), zone.Color, Enum.Material.Neon)
+    local surface = Instance.new("SurfaceGui")
+    surface.Face = Enum.NormalId.Front
+    surface.Parent = sign
+    local textLabel = Instance.new("TextLabel")
+    textLabel.Size = UDim2.fromScale(1, 1)
+    textLabel.BackgroundTransparency = 1
+    textLabel.Text = zone.Name
+    textLabel.TextColor3 = Color3.new(1, 1, 1)
+    textLabel.TextScaled = true
+    textLabel.Font = Enum.Font.GothamBlack
+    textLabel.Parent = surface
+
+    task.spawn(function()
+        task.wait(math.random(1, 4))
+        while model.Parent do
+            spawnZoneEgg(zone, belt)
+            task.wait(zone.Delay)
+        end
+    end)
+end
+
+
+local function clearCarry(player, restore)
+    local data=carried[player]; if not data then return end
+    if data.Visual then data.Visual:Destroy() end
+    carried[player]=nil
+    local char=player.Character; local hum=char and char:FindFirstChildOfClass("Humanoid")
+    if hum then hum.WalkSpeed=CONFIG.NormalSpeed end
+    if restore and data.SourceBase and data.SourceBase.Owner then
+        local st=data.SourceStand
+        if st and not st.Egg then
+            local tier; for _,t in ipairs(TIERS) do if t.Name==data.Tier then tier=t end end
+            st.Egg=makeEgg(data.SourceBase,st,tier)
+        end
+    end
+end
+local function assign(player)
+    for _,base in ipairs(bases) do
+        if not base.Owner then
+            base.Owner=player; playerBase[player]=base
+            base.Sign.Text=player.DisplayName.."'s BASE"
+            for _,st in ipairs(base.Stands) do
+                local tier=chooseTier()
+                st.Egg=makeEgg(base,st,tier)
+                st.Part:SetAttribute("Occupied",true); st.Prompt.Enabled=false
+            end
+            local stats=Instance.new("Folder"); stats.Name="leaderstats"; stats.Parent=player
+            local coins=Instance.new("IntValue"); coins.Name="Coins"; coins.Value=100; coins.Parent=stats
+            local saved=Instance.new("IntValue"); saved.Name="SavedEggs"; saved.Value=0; saved.Parent=stats
+            local stolen=Instance.new("IntValue"); stolen.Name="StolenEggs"; stolen.Value=0; stolen.Parent=stats
+            message(player,"Your base is ready. Protect it and steal eggs!")
+            return
+        end
+    end
+    message(player,"All bases are full. Please try another server.","red")
+end
+local function onCharacter(player,char)
+    task.wait(0.3)
+    local base=playerBase[player]; local root=char:FindFirstChild("HumanoidRootPart")
+    if base and root then
+        local floor=base.Model:FindFirstChild("BaseFloor")
+        if floor then root.CFrame=floor.CFrame*CFrame.new(0,4,18) end
+    end
+    local hum=char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        hum.WalkSpeed=CONFIG.NormalSpeed
+        hum.Died:Connect(function() clearCarry(player,true) end)
+    end
+end
+Players.PlayerAdded:Connect(function(player)
+    assign(player)
+    player.CharacterAdded:Connect(function(char) onCharacter(player,char) end)
+    if player.Character then onCharacter(player,player.Character) end
+end)
+Players.PlayerRemoving:Connect(function(player)
+    clearCarry(player,true)
+    local base=playerBase[player]
+    if base then
+        for _,st in ipairs(base.Stands) do if st.Egg then st.Egg:Destroy(); st.Egg=nil end end
+        base.Owner=nil; base.Sign.Text="UNCLAIMED BASE"
+        for _,st in ipairs(base.Stands) do st.Prompt.Enabled=true; st.Prompt.ActionText="Deposit Egg"; st.Part:SetAttribute("Occupied",false) end
+        playerBase[player]=nil
+    end
+end)
+task.spawn(function()
+    while true do
+        task.wait(CONFIG.IncomeTick)
+        for player,base in pairs(playerBase) do
+            if player.Parent then
+                local income=0
+                for _,st in ipairs(base.Stands) do
+                    if st.Egg and st.Egg.Parent then income += st.Egg:GetAttribute("Income") or 0 end
+                end
+                local stats=player:FindFirstChild("leaderstats")
+                if stats and stats:FindFirstChild("Coins") then stats.Coins.Value += income end
+            end
+        end
+    end
+end)
+]]></ProtectedString></Properties></Item></Item><Item class="StarterPlayer" referent="RBX5"><Properties><string name="Name">StarterPlayer</string></Properties><Item class="StarterPlayerScripts" referent="RBX6"><Properties><string name="Name">StarterPlayerScripts</string></Properties><Item class="LocalScript" referent="RBX3"><Properties><string name="Name">StealEggClient</string><ProtectedString name="Source"><![CDATA[
+-- STEAL AN EGG - Mobile-friendly HUD
+local Players=game:GetService("Players")
+local ReplicatedStorage=game:GetService("ReplicatedStorage")
+local player=Players.LocalPlayer
+local remote=ReplicatedStorage:WaitForChild("StealEggRemotes"):WaitForChild("Notify")
+local gui=Instance.new("ScreenGui"); gui.Name="StealEggHUD"; gui.ResetOnSpawn=false
+gui.Parent=player:WaitForChild("PlayerGui")
+local panel=Instance.new("Frame"); panel.Name="Panel"; panel.Size=UDim2.fromScale(0.29,0.16)
+panel.Position=UDim2.fromScale(0.02,0.03); panel.BackgroundColor3=Color3.fromRGB(22,27,39)
+panel.BackgroundTransparency=0.12; panel.Parent=gui
+local corner=Instance.new("UICorner"); corner.CornerRadius=UDim.new(0,12); corner.Parent=panel
+local stroke=Instance.new("UIStroke"); stroke.Color=Color3.fromRGB(70,150,255); stroke.Thickness=2; stroke.Parent=panel
+local title=Instance.new("TextLabel"); title.Size=UDim2.fromScale(1,0.25); title.BackgroundTransparency=1
+title.Text="🥚 STEAL AN EGG"; title.TextColor3=Color3.new(1,1,1); title.Font=Enum.Font.GothamBold
+title.TextScaled=true; title.Parent=panel
+local balance=Instance.new("TextLabel"); balance.Name="Balance"; balance.Position=UDim2.fromScale(0.04,0.29)
+balance.Size=UDim2.fromScale(0.92,0.24); balance.BackgroundTransparency=1; balance.TextColor3=Color3.fromRGB(255,220,80)
+balance.Font=Enum.Font.GothamBold; balance.TextScaled=true; balance.Text="Coins: loading..."; balance.Parent=panel
+local saved=Instance.new("TextLabel"); saved.Position=UDim2.fromScale(0.04,0.55); saved.Size=UDim2.fromScale(0.92,0.2)
+saved.BackgroundTransparency=1; saved.TextColor3=Color3.new(1,1,1); saved.Font=Enum.Font.Gotham
+saved.TextScaled=true; saved.Text="Saved: 0 | Stolen: 0"; saved.Parent=panel
+local alert=Instance.new("TextLabel"); alert.Name="Alert"; alert.AnchorPoint=Vector2.new(0.5,0)
+alert.Position=UDim2.fromScale(0.5,0.22); alert.Size=UDim2.fromScale(0.7,0.08)
+alert.BackgroundColor3=Color3.fromRGB(25,30,42); alert.BackgroundTransparency=0.08
+alert.TextColor3=Color3.new(1,1,1); alert.TextScaled=true; alert.Font=Enum.Font.GothamBold
+alert.Visible=false; alert.Parent=gui
+local ac=Instance.new("UICorner"); ac.CornerRadius=UDim.new(0,10); ac.Parent=alert
+local function bindStats()
+    local stats=player:WaitForChild("leaderstats")
+    local coins=stats:WaitForChild("Coins")
+    local savedV=stats:WaitForChild("SavedEggs")
+    local stolen=stats:WaitForChild("StolenEggs")
+    local function update()
+        balance.Text="Coins: "..coins.Value
+        saved.Text="Saved: "..savedV.Value.." | Stolen: "..stolen.Value
+    end
+    coins.Changed:Connect(update); savedV.Changed:Connect(update); stolen.Changed:Connect(update); update()
+end
+task.spawn(bindStats)
+local sequence=0
+remote.OnClientEvent:Connect(function(text,color)
+    sequence+=1; local current=sequence
+    alert.Text=tostring(text); alert.Visible=true
+    if color=="red" then alert.TextColor3=Color3.fromRGB(255,100,100)
+    elseif color=="green" then alert.TextColor3=Color3.fromRGB(100,255,150)
+    elseif color=="gold" then alert.TextColor3=Color3.fromRGB(255,220,90)
+    else alert.TextColor3=Color3.new(1,1,1) end
+    task.delay(4,function() if sequence==current then alert.Visible=false end end)
+end)
+]]></ProtectedString></Properties></Item></Item></Item></roblox>
