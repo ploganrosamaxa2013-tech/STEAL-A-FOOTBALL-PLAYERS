@@ -1,0 +1,306 @@
+<?xml version='1.0' encoding='utf-8'?>
+<roblox version="4"><External>null</External><External>null</External><Meta name="ExplicitAutoJoints">true</Meta><Item class="Workspace" referent="RBXf9633567c4fb"><Properties><string name="Name">Workspace</string><bool name="FilteringEnabled">true</bool><bool name="StreamingEnabled">false</bool></Properties></Item><Item class="ServerStorage" referent="RBX3576d33b6a86"><Properties><string name="Name">ServerStorage</string></Properties></Item><Item class="ReplicatedStorage" referent="RBX03e465d4be96"><Properties><string name="Name">ReplicatedStorage</string></Properties></Item><Item class="ServerScriptService" referent="RBX7fdcb5fa4420"><Properties><string name="Name">ServerScriptService</string></Properties><Item class="Script" referent="RBX98680f329b98"><Properties><string name="Name">SAFP_Server</string><ProtectedString name="Source">-- STEAL A FOOTBALL PLAYER: SERVER CORE
+-- Place generated automatically. All important gameplay is server-authoritative.
+local Players = game:GetService("Players")
+local DataStoreService = game:GetService("DataStoreService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
+local STORE = DataStoreService:GetDataStore("SAFP_PlayerData_v1")
+local MAX_PLAYERS, MAX_SLOTS = 8, 10
+local remote = Instance.new("RemoteEvent")
+remote.Name = "SAFP_Remote"
+remote.Parent = ReplicatedStorage
+
+local zones = {
+ {name="Brazil Zone",flag="🇧🇷",country="Brazil",boss="Neymar",color=Color3.fromRGB(38,170,83),speed=16,rarity="Common"},
+ {name="Argentina Zone",flag="🇦🇷",country="Argentina",boss="Messi",color=Color3.fromRGB(105,190,235),speed=20,rarity="Rare"},
+ {name="Portugal Zone",flag="🇵🇹",country="Portugal",boss="Ronaldo",color=Color3.fromRGB(180,40,48),speed=24,rarity="Rare"},
+ {name="France Zone",flag="🇫🇷",country="France",boss="Mbappe",color=Color3.fromRGB(45,75,180),speed=28,rarity="Epic"},
+ {name="Germany Zone",flag="🇩🇪",country="Germany",boss="Musiala",color=Color3.fromRGB(55,55,55),speed=32,rarity="Epic"},
+ {name="Spain Zone",flag="🇪🇸",country="Spain",boss="Yamal",color=Color3.fromRGB(220,165,35),speed=37,rarity="Legendary"},
+ {name="England Zone",flag="🏴",country="England",boss="Bellingham",color=Color3.fromRGB(205,205,205),speed=43,rarity="Legendary"},
+ {name="Italy Zone",flag="🇮🇹",country="Italy",boss="Donnarumma",color=Color3.fromRGB(35,135,100),speed=50,rarity="Mythic"},
+ {name="Netherlands Zone",flag="🇳🇱",country="Netherlands",boss="Van Dijk",color=Color3.fromRGB(235,115,25),speed=58,rarity="Mythic"},
+ {name="Saudi Arabia Zone",flag="🇸🇦",country="Saudi Arabia",boss="Ronaldo",color=Color3.fromRGB(20,115,65),speed=68,rarity="Secret"}
+}
+local rarities = {
+ {name="Common",chance=58,mult=1,income=2,color=Color3.fromRGB(190,190,190)},
+ {name="Rare",chance=25,mult=1.7,income=7,color=Color3.fromRGB(70,145,255)},
+ {name="Epic",chance=11,mult=2.8,income=20,color=Color3.fromRGB(175,75,255)},
+ {name="Legendary",chance=4.5,mult=5,income=65,color=Color3.fromRGB(255,180,35)},
+ {name="Mythic",chance=1.3,mult=9,income=220,color=Color3.fromRGB(255,65,95)},
+ {name="Secret",chance=0.18,mult=18,income=900,color=Color3.fromRGB(40,235,220)},
+ {name="Eternal",chance=0.02,mult=40,income=4000,color=Color3.fromRGB(255,245,130)}
+}
+local function part(parent,name,size,pos,color,material)
+ local p=Instance.new("Part"); p.Name=name; p.Size=size; p.Position=pos; p.Anchored=true
+ p.Color=color; p.Material=material or Enum.Material.SmoothPlastic; p.TopSurface=Enum.SurfaceType.Smooth; p.BottomSurface=Enum.SurfaceType.Smooth; p.Parent=parent; return p
+end
+local function label(adornee,txt)
+ local gui=Instance.new("BillboardGui"); gui.Name="NameTag"; gui.Size=UDim2.fromOffset(210,58); gui.StudsOffset=Vector3.new(0,4,0); gui.AlwaysOnTop=true; gui.Adornee=adornee; gui.Parent=adornee
+ local t=Instance.new("TextLabel"); t.Size=UDim2.fromScale(1,1); t.BackgroundTransparency=1; t.Text=txt; t.TextScaled=true; t.Font=Enum.Font.GothamBold; t.TextColor3=Color3.new(1,1,1); t.TextStrokeTransparency=.25; t.Parent=gui
+end
+local world=Instance.new("Folder",workspace); world.Name="SAFP_World"
+local zonesFolder=Instance.new("Folder",world); zonesFolder.Name="Zones"
+local basesFolder=Instance.new("Folder",world); basesFolder.Name="Bases"
+local bossesFolder=Instance.new("Folder",world); bossesFolder.Name="Bosses"
+local packFolder=Instance.new("Folder",world); packFolder.Name="Packs"
+local baseByPlayer, dataByPlayer, packOwner = {}, {}, {}
+local zoneBounds={}
+local function makeBoss(zone,index)
+ local x=(index-1)*145
+ local model=Instance.new("Model"); model.Name=zone.boss.."Boss"; model.Parent=bossesFolder
+ local torso=part(model,"Torso",Vector3.new(4,5,2),Vector3.new(x,5,-75),zone.color)
+ local head=part(model,"Head",Vector3.new(2.5,2.5,2.5),Vector3.new(x,8.75,-75),Color3.fromRGB(235,190,150))
+ local hum=Instance.new("Humanoid"); hum.DisplayName=zone.boss.." • "..zone.country; hum.WalkSpeed=zone.speed+10; hum.Parent=model
+ model.PrimaryPart=torso
+ label(head,zone.flag.." "..zone.boss.." BOSS")
+ local spawn=part(zonesFolder,zone.name.."Ground",Vector3.new(120,1,100),Vector3.new(x,0,0),zone.color,Enum.Material.Grass)
+ spawn.Transparency=.05
+ local sign=part(zonesFolder,zone.name.."Sign",Vector3.new(24,12,1),Vector3.new(x,9,48),zone.color)
+ sign.CanCollide=false
+ local sg=Instance.new("SurfaceGui",sign); sg.Face=Enum.NormalId.Front
+ local tx=Instance.new("TextLabel",sg); tx.Size=UDim2.fromScale(1,1); tx.BackgroundTransparency=1; tx.Text=zone.flag.." "..zone.name.."\nRecommended Speed: "..zone.speed; tx.TextScaled=true; tx.Font=Enum.Font.GothamBold; tx.TextColor3=Color3.new(1,1,1)
+ zoneBounds[index]={x=x,z=0,halfX=60,halfZ=50,zone=zone}
+ return model,Vector3.new(x,2,25)
+end
+local bossModels, bossHomes={},{}
+for i,z in ipairs(zones) do bossModels[i],bossHomes[i]=makeBoss(z,i) end
+part(world,"MainPath",Vector3.new(1450,1,18),Vector3.new(652,0,65),Color3.fromRGB(75,75,80),Enum.Material.Asphalt)
+
+local function chooseRarity()
+ local r=math.random()*100; local sum=0
+ for _,v in ipairs(rarities) do sum+=v.chance; if r&lt;=sum then return v end end
+ return rarities[1]
+end
+local function createPack(index)
+ local z=zones[index]; local rarity=chooseRarity()
+ local pack=part(packFolder,z.country.."_"..rarity.name.."Pack",Vector3.new(3,3,3),bossHomes[index]+Vector3.new(0,2,0),rarity.color,Enum.Material.Neon)
+ pack.Shape=Enum.PartType.Ball; pack:SetAttribute("Country",z.country); pack:SetAttribute("Rarity",rarity.name)
+ pack:SetAttribute("PlayerName",z.boss.." "..rarity.name); pack:SetAttribute("Income",rarity.income*index)
+ pack:SetAttribute("ZoneIndex",index); pack:SetAttribute("Taken",false)
+ label(pack,z.flag.." "..rarity.name.." PACK\n"..z.boss)
+ local prompt=Instance.new("ProximityPrompt"); prompt.ActionText="Steal pack"; prompt.ObjectText=z.boss.." pack"; prompt.HoldDuration=1.1; prompt.MaxActivationDistance=10; prompt.Parent=pack
+ prompt.Triggered:Connect(function(plr)
+  if pack:GetAttribute("Taken") or not dataByPlayer[plr] then return end
+  local d=dataByPlayer[plr]; if d.Carried then remote:FireClient(plr,"Notice","You can carry only ONE pack!"); return end
+  pack:SetAttribute("Taken",true); packOwner[pack]=plr; d.Carried=pack
+  pack.Anchored=false; pack.CanCollide=false; pack.CFrame=plr.Character.HumanoidRootPart.CFrame*CFrame.new(0,3,2)
+  local weld=Instance.new("WeldConstraint"); weld.Part0=pack; weld.Part1=plr.Character.HumanoidRootPart; weld.Parent=pack
+  remote:FireClient(plr,"Carry",pack:GetAttribute("PlayerName"))
+  local boss=bossModels[index]; local bh=boss:FindFirstChildOfClass("Humanoid")
+  if bh and boss.PrimaryPart then
+   bh:MoveTo(plr.Character.HumanoidRootPart.Position)
+   task.spawn(function()
+    while pack.Parent and packOwner[pack]==plr and plr.Parent and plr.Character and (plr.Character.HumanoidRootPart.Position-boss.PrimaryPart.Position).Magnitude&lt;95 do
+     bh:MoveTo(plr.Character.HumanoidRootPart.Position); task.wait(.5)
+    end
+    if pack.Parent and packOwner[pack]==plr then bh:MoveTo(bossHomes[index]); task.wait(1); bh:MoveTo(bossHomes[index]) end
+   end)
+  end
+ end)
+ task.delay(18+math.random()*8,function()
+  if pack.Parent and not pack:GetAttribute("Taken") then pack:Destroy(); createPack(index) end
+ end)
+end
+for i=1,#zones do createPack(i) end
+
+local function makeBase(plr,index)
+ local x=((index-1)%4)*48-72; local z=145+math.floor((index-1)/4)*62
+ local model=Instance.new("Model"); model.Name=plr.Name.."_Base"; model.Parent=basesFolder
+ local floor=part(model,"BaseFloor",Vector3.new(42,1,52),Vector3.new(x,1,z),Color3.fromRGB(50,80,115))
+ local sign=part(model,"OwnerSign",Vector3.new(18,7,1),Vector3.new(x,7,z-26),Color3.fromRGB(25,35,55)); sign.CanCollide=false
+ local gui=Instance.new("BillboardGui",sign); gui.Size=UDim2.fromOffset(220,65); gui.AlwaysOnTop=true
+ local txt=Instance.new("TextLabel",gui); txt.Size=UDim2.fromScale(1,1); txt.BackgroundTransparency=1; txt.Text=plr.DisplayName.."\n@"..plr.Name; txt.TextScaled=true; txt.Font=Enum.Font.GothamBold; txt.TextColor3=Color3.new(1,1,1)
+ local slots=Instance.new("Folder",model); slots.Name="Slots"; model:SetAttribute("OccupiedSlots",0)
+ for n=1,MAX_SLOTS do
+  local pad=part(slots,"Slot"..n,Vector3.new(9,1,9),Vector3.new(x-15+((n-1)%5)*7.5,2,z-10+math.floor((n-1)/5)*17),Color3.fromRGB(75,115,145))
+ end
+ local treadmill=part(model,"PrivateTreadmill",Vector3.new(10,1,16),Vector3.new(x+15,2,z+14),Color3.fromRGB(30,30,35))
+ treadmill:SetAttribute("OwnerUserId",plr.UserId)
+ local up=part(model,"TreadmillUpgrade",Vector3.new(5,2,2),Vector3.new(x+15,4,z+5),Color3.fromRGB(255,190,35))
+ local pp=Instance.new("ProximityPrompt",up); pp.ActionText="Upgrade treadmill"; pp.ObjectText="Cost: "..(100); pp.HoldDuration=.5
+ pp.Triggered:Connect(function(p)
+  if p~=plr then return end
+  local d=dataByPlayer[p]; local cost=100*(d.TreadLevel or 1)
+  if d.Cash&gt;=cost then d.Cash-=cost; d.TreadLevel+=1; remote:FireClient(p,"Stats",d.Cash,d.Speed,d.TreadLevel); pp.ActionText="Upgrade treadmill"; pp.ObjectText="Cost: "..(100*d.TreadLevel)
+  else remote:FireClient(p,"Notice","Not enough Cash!") end
+ end)
+ baseByPlayer[plr]=model
+ return model
+end
+local function updateLeader(plr)
+ local d=dataByPlayer[plr]; if not d then return end
+ local ls=plr:FindFirstChild("leaderstats"); if ls then ls.Cash.Value=math.floor(d.Cash) end
+end
+local function addPlayerCard(plr,record)
+ local base=baseByPlayer[plr]; if not base then return end
+ local slots=base.Slots
+ local count=base:GetAttribute("OccupiedSlots") or 0; if count&gt;=MAX_SLOTS then return false end
+ local n=count+1; local pad=slots:FindFirstChild("Slot"..n); if not pad then return false end
+ local model=Instance.new("Model"); model.Name=record.Name; model.Parent=base
+ local chosenColor=Color3.fromRGB(80,150,230); for _,rv in ipairs(rarities) do if rv.name==record.Rarity then chosenColor=rv.color end end
+ local body=part(model,"PlayerBody",Vector3.new(2.5,4,1.5),pad.Position+Vector3.new(0,3,0),chosenColor)
+ local head=part(model,"Head",Vector3.new(2,2,2),body.Position+Vector3.new(0,3,0),Color3.fromRGB(235,190,150))
+ label(head,record.Name.."\n+"..record.Income.."/sec")
+ model.PrimaryPart=body
+ model:SetAttribute("Income",record.Income); model:SetAttribute("Rarity",record.Rarity); base:SetAttribute("OccupiedSlots",n)
+ return true
+end
+local function save(plr)
+ local d=dataByPlayer[plr]; if not d then return end
+ local ok,err=pcall(function() STORE:SetAsync("u"..plr.UserId,{Cash=d.Cash,Speed=d.Speed,TreadLevel=d.TreadLevel,Players=d.Players,Trail=d.Trail}) end)
+ if not ok then warn("SAFP save failed: "..tostring(err)) end
+end
+Players.PlayerAdded:Connect(function(plr)
+ if #Players:GetPlayers()&gt;MAX_PLAYERS then plr:Kick("This server is full (8 players maximum)."); return end
+ local loaded
+ pcall(function() loaded=STORE:GetAsync("u"..plr.UserId) end)
+ local d=loaded or {Cash=250,Speed=16,TreadLevel=1,Players={},Trail=0}
+ d.Cash=d.Cash or 250; d.Speed=d.Speed or 16; d.TreadLevel=d.TreadLevel or 1; d.Players=d.Players or {}; d.Trail=d.Trail or 0; d.Carried=nil
+ dataByPlayer[plr]=d
+ local ls=Instance.new("Folder",plr); ls.Name="leaderstats"; local cash=Instance.new("IntValue",ls); cash.Name="Cash"; cash.Value=d.Cash
+ local base=makeBase(plr,#Players:GetPlayers())
+ for _,rec in ipairs(d.Players) do addPlayerCard(plr,rec) end
+ task.defer(function()
+  if plr.Character then plr.Character:PivotTo(base.BaseFloor.CFrame*CFrame.new(0,4,0)) end
+  plr.CharacterAdded:Connect(function(char) task.wait(.5); char:PivotTo(base.BaseFloor.CFrame*CFrame.new(0,4,0)) end)
+ end)
+ -- Starter player is granted once, only if inventory is empty.
+ if #d.Players==0 then
+  local starter={Name="Rookie Striker",Rarity="Common",Income=2}
+  table.insert(d.Players,starter); addPlayerCard(plr,starter)
+ end
+ remote:FireClient(plr,"Stats",d.Cash,d.Speed,d.TreadLevel)
+end)
+Players.PlayerRemoving:Connect(function(plr)
+ local d=dataByPlayer[plr]
+ if d and d.Carried then
+  local pack=d.Carried; if pack and pack.Parent then pack:Destroy() end
+ end
+ save(plr); dataByPlayer[plr]=nil; baseByPlayer[plr]=nil
+end)
+remote.OnServerEvent:Connect(function(plr,action,arg)
+ local d=dataByPlayer[plr]; if not d then return end
+ if action=="Drop" and d.Carried then
+  local pack=d.Carried; local char=plr.Character; if not char then return end
+  local pos=char.HumanoidRootPart.Position
+  local idx=pack:GetAttribute("ZoneIndex"); local b=zoneBounds[idx]
+  local inside=math.abs(pos.X-b.x)&lt;=b.halfX and math.abs(pos.Z-b.z)&lt;=b.halfZ
+  pack:Destroy(); packOwner[pack]=nil; d.Carried=nil
+  if inside then
+   remote:FireClient(plr,"Notice","Boss reclaimed the pack!")
+   task.delay(2,function() createPack(idx) end)
+  else
+   local name=pack:GetAttribute("PlayerName"); local rarity=pack:GetAttribute("Rarity"); local country=pack:GetAttribute("Country"); local income=pack:GetAttribute("Income")
+   local col=Color3.fromRGB(100,160,240); for _,r in ipairs(rarities) do if r.name==rarity then col=r.color end end
+   local rec={Name=name.." ("..country..")",Rarity=rarity,Income=income}
+   if addPlayerCard(plr,rec) then table.insert(d.Players,rec); remote:FireClient(plr,"Reveal",rec.Name,country,"ST","Football Club",rarity,income); remote:FireClient(plr,"Stats",d.Cash,d.Speed,d.TreadLevel)
+   else remote:FireClient(plr,"Notice","Your base is full! (10/10)") end
+   task.delay(2,function() createPack(idx) end)
+  end
+ elseif action=="Train" then
+  local cost=25*d.TreadLevel
+  if d.Cash&gt;=cost then d.Cash-=cost; d.Speed=math.min(16+d.TreadLevel*1.5,16+15); d.TreadLevel+=1; updateLeader(plr); remote:FireClient(plr,"Stats",d.Cash,d.Speed,d.TreadLevel)
+  else remote:FireClient(plr,"Notice","Not enough Cash to train!") end
+ elseif action=="EquipBest" then
+  remote:FireClient(plr,"Notice","Best players are already prioritized in your collection.")
+ elseif action=="BuyTrail" then
+  local cost=500*(d.Trail+1)
+  if d.Cash&gt;=cost then d.Cash-=cost; d.Trail+=1; updateLeader(plr); remote:FireClient(plr,"Trail",d.Trail); remote:FireClient(plr,"Stats",d.Cash,d.Speed,d.TreadLevel)
+  else remote:FireClient(plr,"Notice","Not enough Cash for this trail!") end
+ end
+end)
+-- Income loop and passive treadmill training.
+task.spawn(function()
+ while true do
+  task.wait(1)
+  for plr,d in pairs(dataByPlayer) do
+   local income=0; for _,r in ipairs(d.Players) do income+=r.Income or 0 end
+   d.Cash+=income; updateLeader(plr)
+   if plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+    local pos=plr.Character.HumanoidRootPart.Position
+    local base=baseByPlayer[plr]
+    if base and (pos-base.PrivateTreadmill.Position).Magnitude&lt;10 then d.Cash+=d.TreadLevel*2 end
+   end
+  end
+ end
+end)
+game:BindToClose(function() for _,p in ipairs(Players:GetPlayers()) do save(p) end end)
+</ProtectedString></Properties></Item></Item><Item class="StarterPlayer" referent="RBX67ed07818584"><Properties><string name="Name">StarterPlayer</string></Properties><Item class="StarterPlayerScripts" referent="RBX6d7a97e6952b"><Properties><string name="Name">StarterPlayerScripts</string></Properties><Item class="LocalScript" referent="RBXec4f5a67f81d"><Properties><string name="Name">SAFP_Client</string><ProtectedString name="Source">-- STEAL A FOOTBALL PLAYER: MOBILE + PC CLIENT
+local Players=game:GetService("Players")
+local ReplicatedStorage=game:GetService("ReplicatedStorage")
+local UserInputService=game:GetService("UserInputService")
+local player=Players.LocalPlayer
+local remote=ReplicatedStorage:WaitForChild("SAFP_Remote")
+local gui=Instance.new("ScreenGui"); gui.Name="SAFP_HUD"; gui.ResetOnSpawn=false; gui.Parent=player:WaitForChild("PlayerGui")
+local function make(class,props,parent)
+ local o=Instance.new(class); for k,v in pairs(props) do o[k]=v end; o.Parent=parent; return o
+end
+local top=make("Frame",{Size=UDim2.fromScale(.52,.105),Position=UDim2.fromScale(.24,.02),BackgroundColor3=Color3.fromRGB(18,25,40),BackgroundTransparency=.12},gui)
+make("UICorner",{CornerRadius=UDim.new(0,14)},top)
+local zoneText=make("TextLabel",{Size=UDim2.fromScale(1,.48),BackgroundTransparency=1,Text="STEAL A FOOTBALL PLAYER",TextColor3=Color3.new(1,1,1),Font=Enum.Font.GothamBold,TextScaled=true},top)
+local stats=make("TextLabel",{Position=UDim2.fromScale(0,.48),Size=UDim2.fromScale(1,.45),BackgroundTransparency=1,Text="Cash: 250  |  Speed: 16",TextColor3=Color3.fromRGB(255,220,90),Font=Enum.Font.GothamBold,TextScaled=true},top)
+local notice=make("TextLabel",{Size=UDim2.fromScale(.6,.07),Position=UDim2.fromScale(.2,.16),BackgroundColor3=Color3.fromRGB(20,25,35),BackgroundTransparency=.15,Text="",TextColor3=Color3.new(1,1,1),TextScaled=true,Font=Enum.Font.GothamBold,Visible=false},gui)
+make("UICorner",{CornerRadius=UDim.new(0,12)},notice)
+local reveal=make("Frame",{Size=UDim2.fromScale(.68,.42),Position=UDim2.fromScale(.16,.29),BackgroundColor3=Color3.fromRGB(12,17,32),Visible=false},gui)
+make("UICorner",{CornerRadius=UDim.new(0,20)},reveal)
+local revealText=make("TextLabel",{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Text="",TextColor3=Color3.new(1,1,1),TextScaled=true,TextWrapped=true,Font=Enum.Font.GothamBlack},reveal)
+local function button(text,pos,size,callback,color)
+ local b=make("TextButton",{Text=text,Position=pos,Size=size,BackgroundColor3=color or Color3.fromRGB(35,105,170),TextColor3=Color3.new(1,1,1),TextScaled=true,Font=Enum.Font.GothamBold},gui)
+ make("UICorner",{CornerRadius=UDim.new(0,12)},b); b.Activated:Connect(callback); return b
+end
+button("DROP PACK",UDim2.fromScale(.79,.78),UDim2.fromScale(.18,.09),function() remote:FireServer("Drop") end,Color3.fromRGB(185,65,55))
+button("EQUIP BEST",UDim2.fromScale(.02,.78),UDim2.fromScale(.18,.09),function() remote:FireServer("EquipBest") end)
+button("TRAIL SHOP",UDim2.fromScale(.02,.66),UDim2.fromScale(.18,.09),function() remote:FireServer("BuyTrail") end,Color3.fromRGB(130,70,190))
+local carried=make("TextLabel",{Position=UDim2.fromScale(.35,.83),Size=UDim2.fromScale(.3,.06),BackgroundTransparency=1,Text="",TextColor3=Color3.new(1,1,1),TextScaled=true,Font=Enum.Font.GothamBold},gui)
+local function notify(s) notice.Text=s; notice.Visible=true; task.delay(3,function() notice.Visible=false end) end
+remote.OnClientEvent:Connect(function(kind,...)
+ local a={...}
+ if kind=="Stats" then stats.Text=("Cash: %d  |  Speed: %d  |  Treadmill Lv.%d"):format(a[1],a[2],a[3])
+ elseif kind=="Notice" then notify(a[1])
+ elseif kind=="Carry" then carried.Text="Carrying: "..a[1].."  •  Drop outside zone!"
+ elseif kind=="Reveal" then
+  reveal.Visible=true
+  revealText.Text="✨ "..tostring(a[1]).." ✨\n"..tostring(a[2]).."  •  "..tostring(a[3]).."\n"..tostring(a[4]).."\n"..tostring(a[5]).."  |  "..tostring(a[6]).."\n+"..tostring(a[7]).." CASH / SEC"
+  task.delay(6,function() reveal.Visible=false; carried.Text="" end)
+ elseif kind=="Trail" then
+  local char=player.Character; local root=char and char:FindFirstChild("HumanoidRootPart")
+  if root then
+   local t=Instance.new("Trail"); local a0=Instance.new("Attachment",root); local a1=Instance.new("Attachment",root); a0.Position=Vector3.new(-.5,0,0); a1.Position=Vector3.new(.5,0,0); t.Attachment0=a0; t.Attachment1=a1; t.Lifetime=.45; t.Parent=root
+  end
+ end
+end)
+-- Zone banner and recommended speed.
+local zones={
+ {n="Brazil Zone",x=0,s=16},{n="Argentina Zone",x=145,s=20},{n="Portugal Zone",x=290,s=24},{n="France Zone",x=435,s=28},{n="Germany Zone",x=580,s=32},
+ {n="Spain Zone",x=725,s=37},{n="England Zone",x=870,s=43},{n="Italy Zone",x=1015,s=50},{n="Netherlands Zone",x=1160,s=58},{n="Saudi Arabia Zone",x=1305,s=68}
+}
+local current=""
+task.spawn(function()
+ while true do
+  task.wait(.3)
+  local char=player.Character; local root=char and char:FindFirstChild("HumanoidRootPart")
+  if root then
+   for _,z in ipairs(zones) do
+    if math.abs(root.Position.X-z.x)&lt;60 and math.abs(root.Position.Z)&lt;50 then
+     if current~=z.n then current=z.n; zoneText.Text=z.n.."  |  Recommended Speed: "..z.s end
+    end
+   end
+  end
+ end
+end)
+-- Local treadmill practice prompt: only the owner can see/use this client-side UI.
+local train=button("TRAIN  •  E / TAP",UDim2.fromScale(.4,.9),UDim2.fromScale(.2,.075),function() remote:FireServer("Train") end,Color3.fromRGB(30,145,100))
+train.Visible=false
+task.spawn(function()
+ while true do
+  task.wait(.4)
+  local char=player.Character; local root=char and char:FindFirstChild("HumanoidRootPart")
+  local baseName=player.Name.."_Base"; local world=workspace:FindFirstChild("SAFP_World"); local bases=world and world:FindFirstChild("Bases"); local base=bases and bases:FindFirstChild(baseName)
+  train.Visible=base and root and (root.Position-base.PrivateTreadmill.Position).Magnitude&lt;14 or false
+ end
+end)
+</ProtectedString></Properties></Item></Item></Item></roblox>
